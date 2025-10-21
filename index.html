@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Advanced Audio Visualization</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: black;
+            color: white;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #controls {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+    <div id="controls">
+        <label for="mode">Visualization Mode:</label>
+        <select id="mode">
+            <option value="bars">Bar Visualizer</option>
+            <option value="radial">Radial Burst</option>
+            <option value="particles">Particle System</option>
+            <option value="3d">3D Bars (Three.js)</option>
+        </select>
+        <input type="file" id="audioFile" accept="audio/*">
+    </div>
+    <canvas id="visualizer"></canvas>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/110/three.min.js"></script>
+    <script>
+        const canvas = document.getElementById('visualizer');
+        const ctx = canvas.getContext('2d');
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        const modeSelector = document.getElementById('mode');
+        const audioFileInput = document.getElementById('audioFile');
+
+        let audioContext, audioSource, analyser, dataArray;
+        let animationMode = 'bars';
+        let particles = [];
+        let threeRenderer, threeScene, threeCamera, threeBars;
+
+        modeSelector.addEventListener('change', () => {
+            animationMode = modeSelector.value;
+            if (animationMode === '3d') setupThreeJS();
+        });
+
+        audioFileInput.addEventListener('change', async (event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            // Initialize Audio Context
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+
+            // Decode the audio file
+            const arrayBuffer = await file.arrayBuffer();
+            const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+
+            // Create Audio Source and Analyser
+            if (audioSource) audioSource.disconnect();
+            audioSource = audioContext.createBufferSource();
+            audioSource.buffer = audioBuffer;
+
+            analyser = audioContext.createAnalyser();
+            analyser.fftSize = 256;
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+            audioSource.connect(analyser);
+            analyser.connect(audioContext.destination);
+
+            // Play the audio
+            audioSource.start();
+
+            // Start the animation
+            setupParticles();
+            if (animationMode === '3d') setupThreeJS();
+            animate();
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            analyser.getByteFrequencyData(dataArray);
+
+            if (animationMode === 'bars') {
+                drawBars();
+            } else if (animationMode === 'radial') {
+                drawRadialBurst();
+            } else if (animationMode === 'particles') {
+                drawParticles();
+            } else if (animationMode === '3d') {
+                drawThreeJS();
+            }
+        }
+
+        function drawBars() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const barWidth = canvas.width / dataArray.length;
+            dataArray.forEach((value, i) => {
+                const x = i * barWidth;
+                const height = value * 2;
+                const y = canvas.height - height;
+                ctx.fillStyle = `hsl(${(i / dataArray.length) * 360}, 100%, 50%)`;
+                ctx.fillRect(x, y, barWidth - 1, height);
+            });
+        }
+
+        function drawRadialBurst() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            dataArray.forEach((value, i) => {
+                const angle = (i / dataArray.length) * Math.PI * 2;
+                const x1 = centerX + Math.cos(angle) * 100;
+                const y1 = centerY + Math.sin(angle) * 100;
+                const x2 = centerX + Math.cos(angle) * (100 + value * 2);
+                const y2 = centerY + Math.sin(angle) * (100 + value * 2);
+                ctx.strokeStyle = `hsl(${(i / dataArray.length) * 360}, 100%, 50%)`;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            });
+        }
+
+        function setupParticles() {
+            particles = Array.from({ length: 100 }, () => ({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: Math.random() * 3 + 1,
+                velocityX: (Math.random() - 0.5) * 2,
+                velocityY: (Math.random() - 0.5) * 2,
+            }));
+        }
+
+        function drawParticles() {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            particles.forEach((particle, i) => {
+                const frequency = dataArray[i % dataArray.length];
+                particle.x += particle.velocityX;
+                particle.y += particle.velocityY;
+                if (particle.x < 0 || particle.x > canvas.width) particle.velocityX *= -1;
+                if (particle.y < 0 || particle.y > canvas.height) particle.velocityY *= -1;
+                particle.size = frequency / 30;
+                ctx.fillStyle = `hsl(${(i / particles.length) * 360}, 100%, 50%)`;
+                ctx.beginPath();
+                ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+        }
+
+        function setupThreeJS() {
+            threeRenderer = new THREE.WebGLRenderer({ canvas });
+            threeRenderer.setSize(canvas.width, canvas.height);
+            threeScene = new THREE.Scene();
+            threeCamera = new THREE.PerspectiveCamera(75, canvas.width / canvas.height, 0.1, 1000);
+            threeCamera.position.z = 100;
+            threeBars = [];
+            const geometry = new THREE.BoxGeometry(2, 2, 2);
+            for (let i = 0; i < 64; i++) {
+                const material = new THREE.MeshBasicMaterial({ color: new THREE.Color(`hsl(${(i / 64) * 360}, 100%, 50%)`) });
+                const bar = new THREE.Mesh(geometry, material);
+                bar.position.x = (i - 32) * 3;
+                threeScene.add(bar);
+                threeBars.push(bar);
+            }
+        }
+
+        function drawThreeJS() {
+            threeBars.forEach((bar, i) => {
+                bar.scale.y = dataArray[i] / 20;
+                bar.position.y = bar.scale.y / 2;
+            });
+            threeRenderer.render(threeScene, threeCamera);
+        }
+    </script>
+</body>
+</html>
